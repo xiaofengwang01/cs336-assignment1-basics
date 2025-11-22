@@ -71,6 +71,7 @@ def bpe(
             f.seek(start)
             raw_chunk_list.append(f.read(end - start).decode("utf-8", errors="ignore"))
        
+        
         pretoken_func = partial(pretoken,special_tokens=special_tokens)
         # parallel the pre-tokenization part
         with Pool(os.cpu_count()) as pool:
@@ -103,8 +104,8 @@ def bpe(
                         final_frequency_table[key] += table[key]
                     else:
                         final_frequency_table[key] = table[key]
-            # only do one sort
-            final_sorted_frequency_table = dict(sorted(final_frequency_table.items(),key=lambda item: item[1]))
+            # When frequency is same, take the lexicographically greater pair(According to page 8 of assignment)
+            final_sorted_frequency_table = dict(sorted(final_frequency_table.items(),key=lambda item: (item[1], item[0])))
             byte_tuple = list(final_sorted_frequency_table.keys())[-1]
             merge_list.append(byte_tuple)
 
@@ -148,20 +149,11 @@ def main():
     #     final_sorted_frequency_table = dict(sorted(final_frequency_table.items(),key=lambda item: item[1]))
     #     print(final_sorted_frequency_table)   
     # with Profile() as pr:
-    voca,merge_list = bpe("/nfs_global/S/wangxiaofeng/datasets/TinyStories_small.txt",500,["<|endoftext|>"])   
+    voca,merge_list = bpe("/nfs_global/S/wangxiaofeng/datasets/TinyStories_small.txt",300,["<|endoftext|>"])   
     print(voca)
     print(merge_list)
         # pr.print_stats(sort= 'pcalls')
 
 if __name__ == '__main__':
     # cProfile.run('main()')
-
-    a =[bytes([i]) for i in "avafa".encode()]
-    b = [bytes([j]) for j in "fafaga fa".encode()]
-    c = [a,b]
-
-    print(c)
-    table = count_freq(c)
-    final_sorted_frequency_table = dict(sorted(table.items(),key=lambda item: item[1]))
-    print(table)
-    print(final_sorted_frequency_table)
+    main()
