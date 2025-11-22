@@ -1,12 +1,14 @@
 # train a bpe tokenizer
 
 
-from cs336_basics.pretokenization_example import find_chunk_boundaries
+from pretokenization_example import find_chunk_boundaries
 import os 
 import regex as re 
 from cProfile import Profile
+from multiprocessing.pool import Pool
 
-def merge(bytes_list, merge_tuple):
+
+def merge(bytes_list:list[bytes], merge_tuple:tuple[bytes,bytes]) -> list[bytes]:
     new_list = []
     index = 0
     while index < len(bytes_list):
@@ -19,8 +21,7 @@ def merge(bytes_list, merge_tuple):
     return new_list
 
 
-
-def count_freq(token_byte_list):
+def count_freq(token_byte_list: list[bytes])->dict[bytes,int]:
     frequency_table = {}
     for token_bytes in token_byte_list:
         for byte,byte_after in zip(token_bytes[:-1],token_bytes[1:]):
@@ -31,47 +32,56 @@ def count_freq(token_byte_list):
     return sorted_frequency_table
 
 
-def bpe(special_tokens):
-    with open("/nfs_global/S/wangxiaofeng/datasets/TinyStoriesV2-GPT4-valid.txt", "rb") as f:
+def pretoken(chunk:str,pattern:str=r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+""",special_tokens:list[str] | None = ["<|endoftext|>"]) -> list[list[bytes]]:
+    pat = re.compile(pattern)
+    if special_tokens:
+        for special_token in special_tokens:
+            docs:list[str] = re.split(re.escape(special_token),chunk)
+    
+    doc_tokens: list[list[str]]= []
+    for tokens in docs:
+        for token in re.findall(pat,tokens):
+            token:bytes = token.encode()
+            doc_tokens.append([bytes([item]) for item in token])
+    return doc_tokens
+
+def bpe(
+    input_path: str | os.PathLike,
+    vocab_size: int,
+    special_tokens : list[str] | None = None) -> tuple[dict[int, bytes], list[tuple[bytes, bytes]]]:
+    # "/nfs_global/S/wangxiaofeng/datasets/TinyStoriesV2-GPT4-valid.txt"
+    with open(input_path, "rb") as f:
         num_processes = os.cpu_count()
-        boundaries = find_chunk_boundaries(f, num_processes*10, b"<|endoftext|>")
+        boundaries = find_chunk_boundaries(f, num_processes, b"<|endoftext|>")
         f.seek(0)
         # from bytes to string(utf-8)
-        first_chunk = f.read(boundaries[1]-boundaries[0]).decode(errors="ignore")
-        
-        # bpe algorithm
-        pat = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
-        repattern = re.compile(pat)
-        # get initial token list
-
-
+        raw_chunk_list:list[str] = []
+        for start, end in zip(boundaries[:-1], boundaries[1:]):
+            f.seek(start)
+            raw_chunk_list.append(f.read(end - start).decode("utf-8", errors="ignore"))
+       
+        # parallel the pre-tokenization part
+        with Pool(os.cpu_count()) as pool:
+            chunk_bytes_list:list[list[str]] = pool.map(pretoken,raw_chunk_list)
         # initial vocabulary:
         vocabulary = {}
         for i in range(256):
             vocabulary[i] = bytes([i])
         vocabulary_size = 256
         
-        
-        tokens = re.findall(repattern,first_chunk)
-        tokens = [t for t in tokens if t not in special_tokens]
-        # remove special tokens
-        
-        token_byte_list:list[list[int]] = [ [] for _ in range(len(tokens))]
-        for index,token in enumerate(tokens):
-            for token_byte in token.encode():
-                token_byte_list[index].append(bytes([token_byte]))   
-
 
         merge_list:list[tuple[bytes, bytes]] = []
         # stop criteria
-        while vocabulary_size < 300:
-            
-            sorted_frequency_table = count_freq(token_byte_list)
-        
+        while vocabulary_size < vocab_size:    
+            # parallel the count-freq part
+            with Pool(os.cpu_count()) as pool:
+                sorted_frequency_table  = pool.map(count_freq,chunk_bytes_list)
+
+            # merge different frequency table
+            # use cache to improve speed!!
             byte_tuple = list(sorted_frequency_table.keys())[-1]
             merge_list.append(byte_tuple)
 
-            
             vocabulary_size += 1
 
             vocabulary[vocabulary_size] = byte_tuple[0] + byte_tuple[1]
@@ -83,14 +93,22 @@ def bpe(special_tokens):
 
     return vocabulary,merge_list
 
+
 if __name__ == "__main__":
-    with Profile() as pr:
-        voca, merge_list = bpe()
-        print(merge_list)
-        print(voca)
-       
+    with open("/nfs_global/S/wangxiaofeng/datasets/TinyStoriesV2-GPT4-valid.txt", "rb") as f:
+        num_processes = os.cpu_count()
+        boundaries = find_chunk_boundaries(f, num_processes, b"<|endoftext|>")
+        f.seek(0)
+        raw_chunk_list:list[str] = []
+        for start, end in zip(boundaries[:-1], boundaries[1:]):
+            f.seek(start)
+            raw_chunk_list.append(f.read(end - start).decode("utf-8", errors="ignore"))
+        first_chunk = f.read(boundaries[1]-boundaries[0]).decode(errors="ignore")
 
-        pr.print_stats(sort='cumulative')
-        # pr.dump_stats("cprofileresult.txt")
+    with Pool(os.cpu_count()) as pool:
+        chunk_bytes_list:list[list[str]] = pool.map(pretoken,raw_chunk_list)
+    
+        sorted_frequency_table  = pool.map(count_freq,chunk_bytes_list)
 
-
+        print(sorted_frequency_table[0])
+        print(sorted_frequency_table[1])
